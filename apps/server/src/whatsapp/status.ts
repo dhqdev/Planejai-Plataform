@@ -58,6 +58,20 @@ export class SessionStatus {
   }
 
   /**
+   * O painel pediu para conectar (gravou 'connecting' sem QR) há mais de `ms` e nada começou: o comando
+   * (NOTIFY) se perdeu no caminho. Quem segura a conexão conecta mesmo assim em vez de largar o pedido.
+   */
+  async connectRequested(ms: number) {
+    const r = await query<{ pending: boolean }>(
+      `SELECT (status = 'connecting' AND qr IS NULL AND pairing_code IS NULL AND stopped_at IS NULL
+               AND updated_at < now() - make_interval(secs => $2)) AS pending
+         FROM wa_sessions WHERE id = $1`,
+      [SESSION_ID, ms / 1000],
+    );
+    return Boolean(r.rows[0]?.pending);
+  }
+
+  /**
    * Painel preso em "conectando" sem nada rodando de verdade (comando perdido, tentativa que morreu):
    * volta para "desconectado" com o motivo, para aparecer o botão de gerar QR.
    */

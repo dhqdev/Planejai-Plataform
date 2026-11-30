@@ -28,6 +28,8 @@ export interface WaTimings {
   /** espera entre tentativas: base * 2^tentativa, até o máximo (nunca desiste) */
   backoffBaseMs: number;
   backoffMaxMs: number;
+  /** painel pediu conexão (status 'connecting') e nada começou nesse tempo = comando perdido: o vigia conecta mesmo assim */
+  lostCommandMs: number;
 }
 
 export const DEFAULT_TIMINGS: WaTimings = {
@@ -38,4 +40,5 @@ export const DEFAULT_TIMINGS: WaTimings = {
   openTimeoutMs: 45_000,
   backoffBaseMs: 2_000,
   backoffMaxMs: 60_000,
+  lostCommandMs: 10_000,
 };

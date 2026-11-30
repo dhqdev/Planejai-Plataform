@@ -104,7 +104,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reconexão do WhatsApp", () => 
 
     session = new mod.WhatsAppSession({
       holder: "teste:1:abc",
-      timings: { heartbeatMs: 80, leaseSeconds: 1, keepAliveMs: 200, staleMs: 500, openTimeoutMs: 1500, backoffBaseMs: 20, backoffMaxMs: 150 },
+      timings: { heartbeatMs: 80, leaseSeconds: 1, keepAliveMs: 200, staleMs: 500, openTimeoutMs: 1500, backoffBaseMs: 20, backoffMaxMs: 150, lostCommandMs: 300 },
       makeSocket: (cfg) => {
         const s = new FakeSock(cfg.auth as any);
         sockets.push(s);
@@ -255,10 +255,36 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reconexão do WhatsApp", () => 
     expect(sockets.length - n).toBe(3);
   });
 
-  it("painel preso em 'conectando' sem nada rodando volta para 'desconectado'", async () => {
-    await db.query("UPDATE wa_sessions SET status = 'connecting', updated_at = now() - interval '1 minute' WHERE id = 'default'");
+  it("painel preso em 'reconectando' sem nada rodando volta para 'desconectado'", async () => {
+    await db.query("UPDATE wa_sessions SET status = 'reconnecting', updated_at = now() - interval '1 minute' WHERE id = 'default'");
     await until(async () => (await row()).status === "disconnected");
     expect((await row()).last_error).toContain("não andou");
+  });
+
+  it("Gerar QR code com o comando perdido (LISTEN caído): o vigia gera o QR mesmo assim", async () => {
+    autoOpen = false;
+    const n = sockets.length;
+    // o que a API grava no POST /api/whatsapp/connect, sem o NOTIFY chegar
+    await db.query("UPDATE wa_sessions SET status = 'connecting', qr = NULL, pairing_code = NULL, last_error = NULL, stopped_at = NULL, updated_at = now() WHERE id = 'default'");
+    await until(() => sockets.length > n);
+    last().ev.emit("connection.update", { qr: "2@abc,def,ghi" });
+    await until(async () => (await row()).status === "qr");
+    expect(logs.some((l) => l.includes("gerando o QR mesmo assim"))).toBe(true);
+  });
+
+  it("LISTEN que parou de responder é refeito e os comandos do painel voltam a chegar", async () => {
+    const commands = (session as any).commands;
+    const dead = commands.client;
+    expect(dead).toBeTruthy();
+    // conexão meio-aberta: o ping da batida não volta
+    const orig = dead.query.bind(dead);
+    dead.query = (q: any, ...rest: any[]) => (q === "SELECT 1" ? Promise.reject(new Error("sem resposta")) : orig(q, ...rest));
+    await until(() => commands.client && commands.client !== dead);
+    expect(logs.some((l) => l.includes("parou de responder"))).toBe(true);
+    autoOpen = false;
+    const n = sockets.length;
+    await mod.sendWaCommand({ action: "connect" });
+    await until(() => sockets.length > n);
   });
 
   it("aparelho removido (conflict device_removed, 440) limpa a sessão e pede QR", async () => {

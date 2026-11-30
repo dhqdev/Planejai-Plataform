@@ -182,8 +182,16 @@ export class WhatsAppSession {
         this.paired = isPaired((await usePgAuthState(SESSION_ID)).state.creds);
       }
       if (this.paired) this.scheduleReconnect("nenhum socket aberto (a conexão sumiu sem aviso)", { immediate: true });
+      else if (this.reconnectTimer || this.connecting || this.sock) return;
+      // o painel pediu QR e o comando não chegou (LISTEN caído): gera mesmo assim em vez de dizer que "não andou"
+      else if (await this.status.connectRequested(this.t.lostCommandMs)) {
+        if (this.reconnectTimer || this.connecting || this.sock || this.stopped) return;
+        this.log.warn("pedido de conexão do painel sem comando recebido (wa_command); gerando o QR mesmo assim");
+        this.retries = 0;
+        await this.connect("connecting");
+      }
       // sem sessão e sem nada rodando: o painel não pode ficar em "conectando" para sempre
-      else if (!this.reconnectTimer && !this.connecting && !this.sock) await this.status.releaseStuck();
+      else await this.status.releaseStuck();
       return;
     }
     if (!this.open) return; // abrindo: o openTimer cuida de quem não responde
