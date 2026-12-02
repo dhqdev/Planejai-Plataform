@@ -1,4 +1,4 @@
-import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, type WASocket } from "baileys";
+import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, type WASocket } from "baileys";
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import pino from "pino";
@@ -22,6 +22,29 @@ export { SESSION_ID, type WaCommand, type WaTimings } from "./types.js";
 type SocketConfig = Parameters<typeof makeWASocket>[0];
 
 const STOPPED_MSG = "Conexão parada por você. Toque em Reconectar para voltar.";
+/** versão do WhatsApp Web descoberta vale por esse tempo; depois busca de novo */
+const VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+
+type WaVersion = [number, number, number];
+
+/** Espera no máximo ms; estourou ou deu erro = undefined. */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), ms).unref())]);
+}
+
+/**
+ * Versão do WhatsApp Web para o socket. O WhatsApp recusa cliente velho com 405 ("Connection Failure")
+ * antes mesmo do QR; aconteceu em 2026-12-02. Ordem: a versão que o web.whatsapp.com está servindo agora,
+ * depois a do repositório do Baileys, por fim a embutida no pacote (undefined).
+ */
+export async function discoverWaVersion(): Promise<WaVersion | undefined> {
+  const web = await within(fetchLatestWaWebVersion({}), 6000);
+  if (web?.isLatest && web.version?.[2]) return web.version as WaVersion;
+  const repo = await within(fetchLatestBaileysVersion(), 6000);
+  if (repo && !(repo as any).error && repo.version?.[2]) return repo.version as WaVersion;
+  return undefined;
+}
+
 /** tentativas de abrir um socket sem sessão (para gerar QR) antes de desistir e mostrar o erro */
 const UNPAIRED_TRIES = 3;
 
@@ -65,7 +88,8 @@ export class WhatsAppSession {
   private stopped = false;
   /** gravações de credenciais em fila, na ordem em que aconteceram */
   private saving: Promise<unknown> = Promise.resolve();
-  private version: [number, number, number] | undefined;
+  private version: WaVersion | undefined;
+  private versionAt = 0;
   private waitingLogged = false;
 
   private readonly t: WaTimings;
@@ -91,7 +115,7 @@ export class WhatsAppSession {
     this.t = { ...DEFAULT_TIMINGS, ...opts.timings };
     this.lease = new SessionLease(opts.holder ?? `${hostname()}:${process.pid}:${randomBytes(3).toString("hex")}`, this.t.leaseSeconds);
     this.makeSocket = opts.makeSocket ?? ((cfg) => makeWASocket(cfg));
-    this.fetchVersion = opts.fetchVersion ?? (async () => (await fetchLatestBaileysVersion()).version);
+    this.fetchVersion = opts.fetchVersion ?? discoverWaVersion;
   }
 
   /** Conectado de verdade: socket aberto e logado (não basta ter sock.user). */
@@ -244,7 +268,17 @@ export class WhatsAppSession {
       await this.status.set(cmd.action === "reset" ? "connecting" : "disconnected", {}, "clear");
       await this.status.forgetIdentity();
       if (cmd.action === "logout") return;
+    } else {
+      // Sem sessão pareada, um QR novo começa do zero: sobra de pareamento que não terminou pode fazer o WhatsApp recusar
+      await this.saving;
+      if (!isPaired((await usePgAuthState(SESSION_ID)).state.creds)) {
+        this.dropSocket();
+        await clearAuthState(SESSION_ID);
+        this.paired = false;
+      }
     }
+    // pedido do painel: busca a versão do WhatsApp Web de novo (a guardada pode ter ficado velha)
+    this.versionAt = 0;
     if (cmd.action === "connect" && cmd.phone) this.pairing.usePhone(cmd.phone);
     this.retries = 0;
     await this.connect("connecting");
@@ -301,12 +335,13 @@ export class WhatsAppSession {
   }
 
   private async latestVersion() {
-    if (this.version) return this.version;
-    try {
-      this.version = await Promise.race([this.fetchVersion(), new Promise<undefined>((r) => setTimeout(() => r(undefined), 5000).unref())]);
-    } catch {
-      /* usa a versão embutida no Baileys */
+    if (this.version && Date.now() - this.versionAt < VERSION_TTL_MS) return this.version;
+    const found = await within(this.fetchVersion(), 13_000);
+    if (found) {
+      this.version = found;
+      this.versionAt = Date.now();
     }
+    // não achou: fica com a última que deu certo, ou a embutida no Baileys
     return this.version;
   }
 
@@ -325,6 +360,7 @@ export class WhatsAppSession {
       await this.saving; // credenciais do socket anterior (ex.: logo depois de ler o QR) já no banco
       ({ state, saveCreds } = await usePgAuthState(SESSION_ID));
       version = await this.latestVersion();
+      this.log.info({ version: version?.join(".") ?? "embutida no Baileys" }, "abrindo conexão com o WhatsApp");
     } finally {
       this.connecting--;
     }
@@ -456,10 +492,23 @@ export class WhatsAppSession {
         this.scheduleReconnect(`${name}: ${message}`, { code, immediate: true });
         return;
       }
-      this.log.warn({ code, reason: name, message }, "conexão caiu antes de concluir o pareamento");
+      this.log.warn({ code, reason: name, message, version: this.version?.join(".") }, "conexão caiu antes de concluir o pareamento");
+      // 405 = o WhatsApp recusou a versão do cliente: busca a versão atual e tenta de novo sozinho
+      if (code === 405) {
+        this.versionAt = 0;
+        if (this.retries < UNPAIRED_TRIES - 1) {
+          this.scheduleReconnect(`${name}: ${message}`, { code, lastError: "O WhatsApp recusou a versão do cliente; tentando com a versão mais nova." });
+          return;
+        }
+        this.retries = 0;
+      }
       this.waiters.wake();
       const lastError =
-        code === DisconnectReason.timedOut ? "O QR code expirou. Gere outro para conectar." : `A conexão caiu antes de concluir o pareamento (${name}). Gere outro QR code.`;
+        code === DisconnectReason.timedOut
+          ? "O QR code expirou. Gere outro para conectar."
+          : code === 405
+            ? `O WhatsApp recusou a conexão (código 405, versão ${this.version?.join(".") ?? "embutida"}). Isso costuma ser versão do WhatsApp Web desatualizada; tente de novo em alguns minutos.`
+            : `A conexão caiu antes de concluir o pareamento (${name}). Gere outro QR code.`;
       void this.status.set("disconnected", { last_error: lastError }, "clear").catch((err) => this.log.warn({ err }, "não gravei o status do WhatsApp"));
       return;
     }

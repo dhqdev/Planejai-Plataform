@@ -300,6 +300,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reconexão do WhatsApp", () => 
     expect((await row()).last_error).toContain("Sessão encerrada no celular");
   });
 
+  it("405 antes do QR (versão recusada) tenta de novo com versão nova e depois mostra o motivo", async () => {
+    autoOpen = false;
+    const n = sockets.length;
+    await session.handleCommand({ action: "connect" });
+    for (let i = 0; i < 3; i++) {
+      await until(() => sockets.length - n === i + 1);
+      last().drop(405, "Connection Failure");
+    }
+    await until(async () => (await row()).status === "disconnected");
+    expect((await row()).last_error).toContain("código 405");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(sockets.length - n).toBe(3);
+  });
+
   it("Parar não religa sozinho; Reconectar volta; Desconectar e gerar QR apaga a sessão e pede QR", async () => {
     autoOpen = false;
     await session.handleCommand({ action: "connect" });
