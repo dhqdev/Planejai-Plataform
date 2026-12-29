@@ -220,7 +220,7 @@ export async function studioData() {
       auto: [
         "Regras por assunto (mensagens, mídia, time sob medida e GIF) entram só quando a mensagem toca no assunto.",
         settings.persona ? "Instruções do dono (Configurações) entram logo depois." : "Instruções do dono (Configurações) entram logo depois, quando tiver.",
-        "Contexto: data e hora, o time da pessoa, nome, jeito de falar, recados em andamento, memórias e resumo das conversas.",
+        "Contexto: data e hora, o time da pessoa, nome, jeito de falar, recados em andamento e memórias.",
       ],
       tools: [...(await toolList(CTO_TOOLS)), ...(await Promise.all(CTO_TOOL_GROUPS.map((g) => toolList(g.tools, g.id)))).flat()],
       preview: ctoSystemPrompt({
@@ -229,7 +229,6 @@ export async function studioData() {
         user: SAMPLE_USER,
         timezone: tz,
         memories: [{ id: "1", content: "(as memórias da pessoa entram aqui)" }],
-        summary: null,
         specialists: team,
         disconnected: [],
       }),

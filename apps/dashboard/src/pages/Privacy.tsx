@@ -51,7 +51,7 @@ export function PrivacyPage({ embedded }: { embedded?: boolean } = {}) {
             <b>Cadastro</b> (nome, WhatsApp, e-mail e senha guardada de forma irreversível): para criar e proteger sua conta, enquanto ela existir.
           </li>
           <li>
-            <b>Suas mensagens</b>: ficam na memória curta do assistente por até 24 horas e depois viram um resumo curto. A conversa completa continua
+            <b>Suas mensagens</b>: ficam na memória curta do assistente por até 24 horas e depois são apagadas. A conversa completa continua
             só no seu WhatsApp.
           </li>
           <li>

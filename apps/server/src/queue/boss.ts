@@ -4,7 +4,6 @@ import { config } from "../config.js";
 export const QUEUES = {
   process: "conversation.process",
   reminder: "reminder.fire",
-  summarize: "conversation.summarize",
   purge: "maintenance.purge",
   invite: "invite.send",
   watch: "watch.check",
@@ -46,7 +45,6 @@ export async function getBoss(): Promise<PgBoss> {
   await b.start();
   await b.createQueue(QUEUES.process, { name: QUEUES.process, policy: "short" });
   await b.createQueue(QUEUES.reminder, { name: QUEUES.reminder, policy: "standard" });
-  await b.createQueue(QUEUES.summarize, { name: QUEUES.summarize, policy: "short" });
   await b.createQueue(QUEUES.purge, { name: QUEUES.purge, policy: "singleton" });
   await b.createQueue(QUEUES.invite, { name: QUEUES.invite, policy: "standard" });
   await b.createQueue(QUEUES.watch, { name: QUEUES.watch, policy: "singleton" });
@@ -79,7 +77,6 @@ export async function stopBoss() {
 export const QUEUE_LABELS: Record<string, string> = {
   [QUEUES.process]: "Mensagens",
   [QUEUES.reminder]: "Lembretes",
-  [QUEUES.summarize]: "Resumos",
   [QUEUES.purge]: "Limpeza",
   [QUEUES.invite]: "Convites",
   [QUEUES.watch]: "De olho",

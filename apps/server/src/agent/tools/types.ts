@@ -18,8 +18,6 @@ export interface ConversationRow {
   user_id: string;
   channel: string;
   remote_jid: string;
-  summary: string | null;
-  summary_until: number;
 }
 
 /** Mídias geradas durante a execução (prints, imagens) que o CTO posiciona com [[media:ID]] */

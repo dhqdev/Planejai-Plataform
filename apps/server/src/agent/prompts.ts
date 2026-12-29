@@ -99,7 +99,6 @@ export function ctoSystemPrompt(opts: {
   user: UserRow;
   timezone: string;
   memories: { id: string; content: string }[];
-  summary: string | null;
   specialists: AgentDef[];
   disconnected: string[];
   /** emoji que o sistema já reagiu na última mensagem, pelo tema */
@@ -168,7 +167,7 @@ ${extra ? `\n${extra}\n` : ""}${settings.persona ? `\n# Instruções do dono\n${
 ${team}
 - Pessoa: ${user.name ?? "nome desconhecido"}, WhatsApp +${user.phone}.${aboutLine(user)}${opts.styleNotes ? `\n- Jeito de falar com ela (aprendido nas reuniões do time): ${opts.styleNotes}` : ""}${opts.autoReaction ? `\n- Reação automática já enviada na última mensagem: ${opts.autoReaction}` : ""}${opts.disconnected.length ? `\n- Integrações não conectadas: ${opts.disconnected.join(", ")}.` : ""}
 ${opts.errands ? `- Recados em andamento com estabelecimentos:\n${opts.errands}\n` : ""}- Memórias:
-${memories}${opts.summary ? `\n- Resumo das conversas anteriores:\n${opts.summary}` : ""}`;
+${memories}`;
 }
 
 export function specialistSystemPrompt(def: AgentDef, opts: { timezone: string; user: UserRow; settings: AgentSettings; note?: string | null; teamRules?: string | null }) {

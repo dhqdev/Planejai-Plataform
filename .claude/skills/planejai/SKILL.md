@@ -61,7 +61,7 @@ apps/server/src/
   accounts.ts              contas do painel: dono (.env) = super admin; cadastro = admin (scopeUserId limita os dados)
   sharing.ts               telas particulares e o que um contato liberou (selfUserId, personalUser)
   shortmem.ts              memória curta no Redis (pj:conv:<id>:msgs, TTL = MESSAGE_RETENTION_HOURS); cai pro Postgres se o Redis sumir
-  maintenance.ts           de hora em hora: apaga mensagens > 24h, logs e gravações antigas, fecha execuções órfãs; resumo da conversa só às 19h (summarizeDay) ou se ia expirar antes
+  maintenance.ts           de hora em hora: apaga mensagens > 24h, logs e gravações antigas, fecha execuções órfãs; sem IA
   net.ts                   safeFetch/checkedUrl: toda URL externa passa aqui
   crypto.ts                AES-256-GCM das credenciais (ENCRYPTION_KEY + chaves antigas)
   ratelimit.ts             limites por IP/e-mail (login, cadastro, convite)
@@ -91,7 +91,7 @@ apps/server/src/
                            Pareado = creds.account + me. Queda de sessão pareada vira 'reconnecting' + backoff 2s..60s;
                            só loggedOut/403/device_removed pede QR. Teste com socket falso: test/whatsapp-reconnect.e2e.test.ts
   agent/
-    orchestrator.ts        processConversation: mídia, contexto (Redis), memórias, CTO, entrega em balões; resumo/compactação
+    orchestrator.ts        processConversation: mídia, contexto (Redis), memórias, CTO, entrega em balões
     media.ts               interpreta mídia 1 vez: áudio->texto, foto->descrição (linha FINANCEIRO: p/ comprovantes),
                            documento->texto local (PDF, DOCX, XLSX, CSV/TXT/HTML; OCR só p/ PDF escaneado), vídeo->quadros+fala
     runner.ts              loop de tool-calling (tools em paralelo) + trace de cada passo; respeita o Guard

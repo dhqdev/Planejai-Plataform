@@ -193,46 +193,26 @@ describe.skipIf(!enabled)("recursos (e2e)", () => {
     expect(ttl).toBeLessThanOrEqual(24 * 3600);
   });
 
-  it("memória curta vira resumo antes de expirar e nenhuma conversa fica no banco", async () => {
+  it("conversa antiga é apagada sem resumo e sem chamar IA", async () => {
     const left = await db.one("SELECT COUNT(*)::int AS n FROM messages WHERE conversation_id = $1", [convId]);
     expect(left.n).toBe(0);
-    const { summarizeConversation } = await import("../src/agent/orchestrator.js");
-    await summarizeConversation(convId, { olderThanMs: 0 });
-    const conv = await db.one("SELECT summary, summary_ts FROM conversations WHERE id = $1", [convId]);
-    expect(conv.summary).toBeTruthy();
-    expect(Number(conv.summary_ts)).toBeGreaterThan(0);
+    const runs = () => db.one("SELECT COUNT(*)::int AS n FROM executions").then((r) => r.n);
+    const before = await runs();
+    // sem Redis as mensagens ficam no Postgres: a limpeza tira só as já respondidas e vencidas
+    const old = "INSERT INTO messages (conversation_id, role, content, processed, created_at) VALUES ($1, 'user', $2, $3, now() - $4::interval)";
+    await db.query(old, [convId, "vencida", true, "25 hours"]);
+    await db.query(old, [convId, "recente", true, "1 hour"]);
+    await db.query(old, [convId, "sem resposta", false, "25 hours"]);
     const { purgeOld } = await import("../src/maintenance.js");
     await purgeOld();
+    const kept = await db.many("SELECT content FROM messages WHERE conversation_id = $1 ORDER BY id", [convId]);
+    expect(kept.map((m) => m.content)).toEqual(["recente", "sem resposta"]);
+    expect(await runs()).toBe(before);
+    expect((await db.one("SELECT summary FROM conversations WHERE id = $1", [convId])).summary).toBeNull();
+    await db.query("DELETE FROM messages WHERE conversation_id = $1", [convId]);
     // o gasto continua lá
     const tx = await db.one("SELECT COUNT(*)::int AS n FROM transactions WHERE user_id = $1", [user.id]);
     expect(tx.n).toBe(1);
-  });
-
-  it.skipIf(!process.env.REDIS_URL)("resumo da memória curta: um por dia às 19h, de hora em hora só o que ia expirar antes", async () => {
-    const { summarizeConversation } = await import("../src/agent/orchestrator.js");
-    const { pushShort } = await import("../src/shortmem.js");
-    const { summarizeDay } = await import("../src/maintenance.js");
-    const u = await db.one("INSERT INTO users (phone, name, status) VALUES ('5511900000077', 'Lia', 'active') RETURNING *");
-    const conv = await db.one("INSERT INTO conversations (user_id, channel, remote_jid) VALUES ($1, 'playground', 'jid-lia') RETURNING id", [u.id]);
-    const now = Date.now();
-    // 30 falas há 20h: antes resumia (passava de 36 só com mais algumas; e de hora em hora pela idade); agora espera as 19h
-    await pushShort(conv.id, Array.from({ length: 30 }, (_, i) => ({ id: 9000 + i, role: i % 2 ? "assistant" : "user", text: `fala ${i}`, ts: now - 20 * 3600_000 + i * 1000 }) as any));
-    const summaries = () => db.one("SELECT COUNT(*)::int AS n FROM executions WHERE trigger = 'summary' AND conversation_id = $1", [conv.id]).then((r) => r.n);
-    await summarizeConversation(conv.id);
-    await summarizeConversation(conv.id, { expiringBefore: now + 75 * 60_000 });
-    expect(await summaries()).toBe(0);
-    // ia expirar antes da próxima rodada: resume tudo de uma vez
-    await summarizeConversation(conv.id, { expiringBefore: now + 5 * 3600_000 });
-    expect(await summaries()).toBe(1);
-    const c1 = await db.one("SELECT summary_ts FROM conversations WHERE id = $1", [conv.id]);
-    expect(Number(c1.summary_ts)).toBe(now - 20 * 3600_000 + 29 * 1000);
-    // rodada das 19h: só quem tem fala nova; a mesma conversa sem nada novo não chama o modelo
-    await pushShort(conv.id, [{ id: 9100, role: "user", text: "fala nova", ts: now } as any]);
-    await db.query("UPDATE conversations SET updated_at = now() WHERE id = $1", [conv.id]);
-    await summarizeDay();
-    expect(await summaries()).toBe(2);
-    await summarizeDay();
-    expect(await summaries()).toBe(2);
   });
 
   it("memória: o mesmo fato não duplica e o perfil sempre entra no contexto", async () => {

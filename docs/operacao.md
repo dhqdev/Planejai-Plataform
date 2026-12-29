@@ -32,7 +32,7 @@ LEIA-ME.txt
 
 Objetos do formato antigo (`documents/`, `media/`) mudam para `arquivos/` aos poucos na limpeza de hora em hora (copia, troca a chave na linha, apaga o antigo). Dumps que o serviço `backup` da stack deixa em `backups/` vão para `banco/` no backup do app.
 
-**O que está no backup:** todo o Postgres (pessoas, agenda, finanças, memórias, integrações cifradas, configurações, filas, sessão do WhatsApp em `wa_auth`) + os arquivos do bucket. **Fora:** a memória curta do Redis (o resumo das conversas está no banco), o cache e as variáveis da stack (por isso o cofre).
+**O que está no backup:** todo o Postgres (pessoas, agenda, finanças, memórias, integrações cifradas, configurações, filas, sessão do WhatsApp em `wa_auth`) + os arquivos do bucket. **Fora:** a memória curta do Redis (as últimas 24 h de conversa), o cache e as variáveis da stack (por isso o cofre).
 
 **Restaurar (outra VPS ou a mesma):** suba a stack com os mesmos `STORAGE_S3_*`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`, entre como dono (sem WhatsApp conectado o login não pede código) e use Servidor > Backup > Restaurar. O app baixa o dump, restaura num banco ao lado (`<banco>_restaurando`), roda as migrações, regrava as credenciais com a `ENCRYPTION_KEY` desta stack (se o backup usava outra, pede a senha do cofre ou a chave antiga) e só então troca os nomes: o banco de antes fica como `<banco>_antes_<data>` e, se tinha gente cadastrada, também vai uma cópia para `banco/antes-de-restaurar-*.dump`. App e worker reiniciam sozinhos. Precisa que o usuário do banco crie bancos (o `POSTGRES_USER` da imagem oficial pode).
 
@@ -118,7 +118,7 @@ Para voltar, troque `:latest` por `:sha-XXXXXXX` nos serviços `app` e `worker` 
 
 ## Privacidade
 
-- Mensagens: 24 h na memória curta, depois viram resumo.
+- Mensagens: 24 h na memória curta, depois são apagadas.
 - Logs de execução: o texto (inclusive a conversa dos clientes, que o super admin vê inteira) some depois de `LOG_CONTENT_HOURS` (168 h); custo, tempo e modelo ficam por `EXECUTION_RETENTION_DAYS` (7 dias). O custo por pessoa e por dia fica em `usage_daily` (gráfico em Clientes).
 - Termos e política: `/privacidade`. Cadastro exige aceite; o SIM do convite também vale como aceite.
 - Exclusão: a pessoa manda "apague todos os meus dados" e confirma com APAGAR TUDO, ou usa Minha conta > Apagar minha conta. O dono pode apagar em Clientes > Apagar dados.

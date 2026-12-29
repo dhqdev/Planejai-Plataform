@@ -15,7 +15,7 @@ import { notify } from "./notifications.js";
  * Assuntos se acumulam dia a dia; um agente só nasce quando o assunto se repete em dias diferentes.
  */
 
-/** hora da reunião (e do resumo do dia das conversas) no DEFAULT_TIMEZONE */
+/** hora da reunião no DEFAULT_TIMEZONE */
 export const MEETING_HOUR = 19;
 const MAX_AGENTS = 3;
 /** basta uma conversa no dia para a reunião aprender algo; agente novo continua exigindo assunto repetido */
@@ -34,7 +34,7 @@ const MIN_DAYS = 2;
 
 export async function dailyImprovement(log?: { info: (...a: any[]) => void; error: (...a: any[]) => void }) {
   // quem conversou pouco no dia (menos de LIGHT_ASKS pedidos) só tem reunião a cada LIGHT_EVERY_DAYS dias: economiza a chamada
-  // em dia magro; o que a pessoa contou nesses dias continua no resumo da conversa e nas memórias salvas na hora
+  // em dia magro; o que a pessoa contou nesses dias continua nas memórias salvas na hora
   const users = await many(
     `SELECT id FROM (
        SELECT u.id,
@@ -84,7 +84,6 @@ export async function improveUser(userId: string): Promise<Result> {
       ORDER BY (category = 'perfil' OR 'perfil' = ANY(tags)) DESC, created_at DESC LIMIT $2`,
     [userId, KNOWN_FACTS],
   );
-  const summary = await one("SELECT left(summary, 800) AS s FROM conversations WHERE user_id = $1 AND summary IS NOT NULL ORDER BY updated_at DESC LIMIT 1", [userId]);
   const categories = Object.keys(MEMORY_CATEGORIES).join(", ");
 
   // a reunião noturna é otimização da plataforma: o custo aparece no uso, mas não sai da carteira de grãos da pessoa
@@ -92,7 +91,6 @@ export async function improveUser(userId: string): Promise<Result> {
   const step = await tracer.step({ agent: "cto", type: "llm", name: "reunião noturna do time" });
   const prompt =
     `Pedidos do cliente nas últimas 24h (um por linha):\n${asks.map((a) => `- ${a.t}`).join("\n")}\n\n` +
-    (summary?.s ? `Resumo das conversas anteriores: ${summary.s}\n` : "") +
     `O que já sabemos dele (n. [assunto] fato):\n${known.length ? known.map((m, i) => `${i + 1}. [${m.category ?? "sem assunto"}] ${m.content}`).join("\n") : "nada ainda"}\n\n` +
     `Assuntos acumulados (assunto, pontuação, dias em que apareceu): ${topics.length ? topics.map((t) => `${t.topic} (${t.score}, ${t.days}d)`).join("; ") : "nenhum"}\n` +
     `Agentes do time que trabalharam hoje: ${usedAgents.map((a) => `${a.agent} (${a.n}x)`).join(", ") || "só o CTO"}\n` +

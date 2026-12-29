@@ -4,7 +4,7 @@ import { rememberOurs } from "./sent-ids.js";
 import { introduceOnce } from "../wa-save.js";
 import { many, one, pool, query, waitLonger } from "../db/pool.js";
 import { INTEGRATIONS, isConnected } from "../integrations/registry.js";
-import { chatCompletion, LlmError } from "../llm/openrouter.js";
+import { LlmError } from "../llm/openrouter.js";
 import { resolveModel } from "../llm/router.js";
 import type { ChatMessage } from "../llm/types.js";
 import { getSettings } from "../settings.js";
@@ -33,24 +33,15 @@ import { matchQuick, quickAnswer } from "./quick.js";
 import { Tracer } from "./trace.js";
 import { appCards } from "../chat-cards.js";
 import { POLL_NO, POLL_YES, pollQuestion, sendConfirmPoll } from "../whatsapp/polls.js";
-import { allShort, pushShort, recentShort, redisAlive, type ShortEntry } from "../shortmem.js";
+import { pushShort, recentShort, redisAlive, type ShortEntry } from "../shortmem.js";
 import { billingAccess, blockedMessage } from "../billing.js";
 import { config } from "../config.js";
 import { rememberInboundMedia, rememberSentMedia } from "./tools/attach.js";
 import { recordPin, shoppingListNote } from "./pins.js";
 import { Outbox, type ConversationRow, type ToolContext, type UserRow } from "./tools/types.js";
 
-/** Mensagens recentes que entram no contexto do CTO (o resto vira resumo): menos token por resposta. */
+/** Mensagens recentes que entram no contexto do CTO (o resto expira sozinho; o que vale guardar vai para as memórias): menos token por resposta. */
 const HISTORY_LIMIT = 16;
-/** Mensagens que disparam a compactação em resumo */
-const SUMMARY_TRIGGER = 40;
-/**
- * Entradas na memória curta que disparam o resumo durante o dia: só quando a lista (máximo 60) está quase cheia
- * e ia cortar o começo. O resumo normal é um por dia, na rodada das 19h (summarizeDay em maintenance.ts).
- */
-const REDIS_SUMMARY_TRIGGER = 52;
-/** Fala recente já resumida (pela rodada das 19h) continua no contexto por esse tempo: a conversa que está rolando não some */
-const RECENT_AFTER_SUMMARY_MS = 2 * 3600_000;
 /** Numa enxurrada de mensagens, só as últimas entram numa resposta */
 const MAX_BATCH = 20;
 /**
@@ -398,14 +389,13 @@ async function processLocked(conversationId: string, opts: ProcessOpts): Promise
     if (!past) {
       past = (
         await many(
-          `SELECT * FROM (SELECT * FROM messages WHERE conversation_id = $1 AND id > $2 AND processed = true
-              AND created_at > now() - make_interval(hours => $4) ORDER BY id DESC LIMIT $3) h ORDER BY id`,
-          [conversationId, conversation.summary_until, HISTORY_LIMIT, config.MESSAGE_RETENTION_HOURS],
+          `SELECT * FROM (SELECT * FROM messages WHERE conversation_id = $1 AND processed = true
+              AND created_at > now() - make_interval(hours => $3) ORDER BY id DESC LIMIT $2) h ORDER BY id`,
+          [conversationId, HISTORY_LIMIT, config.MESSAGE_RETENTION_HOURS],
         )
       ).map((m) => ({ id: m.id, role: m.role, text: m.role === "event" ? m.content : describeMessage(m), ts: new Date(m.created_at).getTime(), ext: m.external_id }));
     }
-    const summarizedTs = Number((conversation as any).summary_ts ?? 0);
-    const history = [...past.filter((e) => !pendingIds.has(e.id) && (e.ts > summarizedTs || e.ts > Date.now() - RECENT_AFTER_SUMMARY_MS)), ...fresh];
+    const history = [...past.filter((e) => !pendingIds.has(e.id)), ...fresh];
 
     const messages: ChatMessage[] = [];
     let afterEvent = false;
@@ -472,7 +462,6 @@ async function processLocked(conversationId: string, opts: ProcessOpts): Promise
       user,
       timezone,
       memories: await loadMemories(user.id, lastText),
-      summary: conversation.summary,
       specialists: team,
       disconnected,
       autoReaction,
@@ -893,77 +882,4 @@ export async function deliver(bubbles: Bubble[], o: { channel: Channel; conversa
       await step.fail(err);
     }
   }
-}
-
-/**
- * Compacta a conversa: resume mensagens antigas e avança summary_until.
- * Sem upTo, resume quando passa de SUMMARY_TRIGGER (mantendo as recentes); com upTo, resume tudo até esse id
- * (usado antes de apagar mensagens com mais de 24h, para nada importante se perder).
- * Com Redis: olderThanMs resume o que tem mais que isso (0 = tudo, rodada das 19h); expiringBefore (epoch ms)
- * resume tudo só se a fala mais antiga ainda sem resumo vai expirar antes desse instante (rede de segurança de hora em hora).
- */
-export async function summarizeConversation(conversationId: string, opts: { upTo?: number; olderThanMs?: number; expiringBefore?: number } = {}) {
-  const conv = await one<ConversationRow & { summary_ts: string }>("SELECT * FROM conversations WHERE id = $1", [conversationId]);
-  if (!conv) return;
-  // Com Redis, a conversa mora só na memória curta: resume de lá antes que expire ou que a lista seja cortada
-  if (opts.upTo == null && (await redisAlive())) {
-    const since = Number(conv.summary_ts ?? 0);
-    const entries = ((await allShort(conversationId)) ?? []).filter((e) => e.ts > since);
-    let old: ShortEntry[];
-    if (opts.expiringBefore != null) {
-      const oldest = entries[0]?.ts;
-      old = oldest != null && oldest + config.MESSAGE_RETENTION_HOURS * 3600_000 < opts.expiringBefore ? entries : [];
-    } else if (opts.olderThanMs != null) old = entries.filter((e) => e.ts <= Date.now() - opts.olderThanMs!);
-    else old = entries.length >= REDIS_SUMMARY_TRIGGER ? entries.slice(0, entries.length - HISTORY_LIMIT) : [];
-    if (!old.length) return;
-    const transcript = old
-      .map((e) => `${e.role === "assistant" ? "Assistente" : e.role === "event" ? "Evento" : "Pessoa"}: ${e.text.slice(0, 1500)}`)
-      .join("\n");
-    const summary = await writeSummary(conv, transcript, old.length);
-    if (summary) await query("UPDATE conversations SET summary = $2, summary_ts = $3 WHERE id = $1", [conversationId, summary, old.at(-1)!.ts]);
-    return;
-  }
-  const rows = await many(
-    "SELECT id, role, content, meta FROM messages WHERE conversation_id = $1 AND id > $2 AND processed = true AND ($3::bigint IS NULL OR id <= $3) ORDER BY id",
-    [conversationId, conv.summary_until, opts.upTo ?? null],
-  );
-  let old;
-  if (opts.upTo != null) old = rows;
-  else {
-    if (rows.length < SUMMARY_TRIGGER) return;
-    old = rows.slice(0, rows.length - HISTORY_LIMIT);
-  }
-  if (!old.length) return;
-  const transcript = old
-    .map((m) => `${m.role === "assistant" ? "Assistente" : m.role === "event" ? "Evento" : "Pessoa"}: ${describeMessage(m).slice(0, 1500)}`)
-    .join("\n");
-  const summary = await writeSummary(conv, transcript, old.length);
-  if (summary) await query("UPDATE conversations SET summary = $2, summary_until = $3 WHERE id = $1", [conversationId, summary, old.at(-1)!.id]);
-}
-
-/** Resumo da conversa (modelo barato). Passa pelo Tracer: é gasto de IA e tem que aparecer em Execuções e no custo. */
-async function writeSummary(conv: ConversationRow, transcript: string, count: number) {
-  const tracer = await Tracer.start({ trigger: "summary", userId: conv.user_id, conversationId: conv.id, input: `Resumir ${count} mensagens antigas` });
-  const step = await tracer.step({ agent: "cto", type: "llm", name: "resumo da conversa" });
-  let r;
-  try {
-    r = await chatCompletion(await resolveModel("summary"), {
-      messages: [
-        {
-          role: "system",
-          content:
-            "Atualize o resumo da conversa entre uma pessoa e seu assistente. Mantenha fatos, decisões, pendências, compromissos e preferências. " +
-            "Descarte conversa fiada. Máximo 15 linhas, em português, em tópicos curtos.",
-        },
-        { role: "user", content: `Resumo atual:\n${conv.summary ?? "(vazio)"}\n\nNovas mensagens:\n${transcript.slice(0, 40_000)}` },
-      ],
-    });
-  } catch (err) {
-    await step.fail(err);
-    await tracer.error(err);
-    throw err;
-  }
-  await step.ok(r.message.content, { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: r.costUsd });
-  await tracer.finish(r.message.content);
-  return r.message.content?.trim() || null;
 }

@@ -1,9 +1,9 @@
 import { emitEvent } from "../events.js";
 import { type OutboundJob, runOutboundJob } from "../api/routes/internal.js";
 import { startTelegramPolling } from "../telegram.js";
-import { processConversation, summarizeConversation } from "../agent/orchestrator.js";
+import { processConversation } from "../agent/orchestrator.js";
 import { one } from "../db/pool.js";
-import { purgeOld, summarizeDay } from "../maintenance.js";
+import { purgeOld } from "../maintenance.js";
 import { unpinExpired } from "../agent/pins.js";
 import { snapshotStorage } from "../resources.js";
 import { dailyImprovement, MEETING_HOUR } from "../improve.js";
@@ -29,7 +29,7 @@ export async function startWorker(log: WorkerLog, concurrency = 4, parts = { cha
   log.info(`worker iniciado (${[parts.channel && "canal", parts.conversations && "conversas"].filter(Boolean).join(" + ")})`);
 }
 
-/** Conversas, lembretes, recados e resumos: escala em N réplicas (ROLE=conversations). */
+/** Conversas, lembretes e recados: escala em N réplicas (ROLE=conversations). */
 async function startConversations(log: WorkerLog, concurrency: number) {
   const boss = await getBoss();
 
@@ -47,7 +47,6 @@ async function startConversations(log: WorkerLog, concurrency: number) {
         return;
       }
       log.info({ conversationId: job.data.conversationId, executionId: r.executionId, bubbles: r.bubbles.length }, "conversa processada");
-      await boss.send(QUEUES.summarize, { conversationId: job.data.conversationId }, { singletonKey: job.data.conversationId, startAfter: 30 });
     });
   }
 
@@ -91,10 +90,6 @@ async function startConversations(log: WorkerLog, concurrency: number) {
     const r = await runErrandTurn(job.data.errandId);
     log.info({ errandId: job.data.errandId, outcome: r?.kind ?? "aguardando" }, "recado");
   });
-
-  await boss.work<{ conversationId: string }>(QUEUES.summarize, { batchSize: 1, pollingIntervalSeconds: 10 }, async ([job]) => {
-    if (job) await summarizeConversation(job.data.conversationId);
-  });
 }
 
 /** Envios, convites, Telegram por polling e todos os jobs agendados: 1 réplica (ROLE=channel). */
@@ -106,7 +101,7 @@ async function startChannelJobs(log: WorkerLog) {
     await unpinExpired(log).catch((err) => log.error({ err }, "falha ao desafixar mensagens antigas"));
     await snapshotStorage().catch((err) => log.error({ err }, "falha na foto diária de armazenamento"));
   });
-  // de hora em hora: resume e apaga mensagens com mais de 24h, logs e gravações antigas
+  // de hora em hora: apaga mensagens com mais de 24h, logs e gravações antigas
   await boss.schedule(QUEUES.purge, "17 * * * *");
   // rede social: o perfil oficial e os posts de partida aparecem logo depois do deploy, sem esperar a hora cheia
   void import("../feed-oficial.js").then((m) => m.syncOfficialFeed()).catch((err) => log.error({ err }, "falha ao postar no perfil oficial da rede"));
@@ -124,11 +119,11 @@ async function startChannelJobs(log: WorkerLog) {
 
   // o checkout pelo navegador saiu (Compras virou busca de preço): tira o agendamento antigo do banco
   await boss.unschedule("purchases.check").catch(() => {});
+  // o resumo de conversa saiu (gastava token e dava erro): tira a fila antiga com os jobs que sobraram
+  await boss.deleteQueue("conversation.summarize").catch(() => {});
 
   // melhoria diária dos agentes de cada cliente, às 19h
   await boss.work(QUEUES.improve, { batchSize: 1, pollingIntervalSeconds: 60 }, async () => {
-    // primeiro o resumo do dia de cada conversa (um por dia, não de hora em hora); a reunião já lê o resumo novo
-    await summarizeDay(log).catch((err) => log.error({ err }, "resumo do dia falhou"));
     await dailyImprovement(log);
   });
   await boss.schedule(QUEUES.improve, `0 ${MEETING_HOUR} * * *`, undefined, { tz: config.DEFAULT_TIMEZONE });

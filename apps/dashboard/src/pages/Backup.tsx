@@ -251,7 +251,7 @@ export function BackupPage() {
             </Item>
             <h4 className="bk-sub">Não vai para o bucket, e tudo bem</h4>
             <ul className="bk-not">
-              <li><strong>Memória curta (Redis):</strong> as últimas horas de conversa. O resumo de cada conversa está no banco, então o assistente só esquece o detalhe do que se falou hoje.</li>
+              <li><strong>Memória curta (Redis):</strong> as últimas 24 horas de conversa. O que ele aprendeu de cada pessoa está no banco, então ele só esquece o que se falou hoje.</li>
               <li><strong>Cache:</strong> buscas e páginas guardadas para economizar. Refaz sozinho.</li>
               <li><strong>Portainer, Traefik e DNS:</strong> ficam com você. O arquivo da stack tem tudo; o cofre tem as variáveis.</li>
             </ul>

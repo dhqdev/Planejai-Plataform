@@ -120,7 +120,7 @@ const schema = z.object({
   REDIS_URL: z.string().default(""),
   // Redis de cache (opcional, com despejo LRU): buscas, páginas e mídia interpretada. Vazio = usa o REDIS_URL
   REDIS_CACHE_URL: z.string().default(""),
-  // Mensagens brutas ficam esse tempo (Redis e Postgres); depois viram resumo e são apagadas
+  // Mensagens brutas ficam esse tempo (Redis e Postgres); depois são apagadas
   MESSAGE_RETENTION_HOURS: z.coerce.number().default(24),
   EXECUTION_RETENTION_DAYS: z.coerce.number().default(7),
   // Texto das conversas nos logs de execução (entrada, mensagens mandadas ao modelo, respostas) só fica esse tempo;

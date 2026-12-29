@@ -63,7 +63,7 @@ Por dentro, quem trabalha é um **time de agentes de IA que conversam entre si**
 | Financeiro | Gastos, receitas, limites, gráficos e links de pagamento | `deepseek/deepseek-v4.1-flash` |
 | Comunicação | Gmail e Slack | `deepseek/deepseek-v4.1-flash` |
 | Produtividade | Notion, Linear, GitHub e n8n | `deepseek/deepseek-v4.1-flash` |
-| Áudio, foto e resumo | Transcrição, visão e compactação da memória | `qwen/qwen3.8-omni-flash`, `xiaomi/mimo-v2.6-flash` |
+| Áudio e foto | Transcrição e visão | `qwen/qwen3.8-omni-flash`, `xiaomi/mimo-v2.6-flash` |
 
 Todos os modelos têm fallback. Para trocar, use a tela **Modelos**, que mostra os preços do catálogo do OpenRouter ao vivo e não precisa de redeploy. O motivo de cada escolha está em `apps/server/src/llm/router.ts`.
 
@@ -109,7 +109,7 @@ WhatsApp (Baileys / Evolution / Cloud)    Telegram    n8n (API interna)
 
 - **Backend:** Node 22, TypeScript e Fastify. Filas e agendamentos usam o pg-boss no próprio Postgres, como o modo fila do n8n: `WORKER_CONCURRENCY` controla quantos jobs rodam em paralelo.
 - **Uma imagem só** para app e worker, publicada para amd64, arm64 e armv7.
-- **Memória curta no Redis.** A conversa fica 24h já interpretada e depois vira resumo. O chat não é guardado no Postgres, porque já está no WhatsApp.
+- **Memória curta no Redis.** A conversa fica 24h já interpretada e depois some; o que importa vira memória. O chat não é guardado no Postgres, porque já está no WhatsApp.
 - **Conexão do WhatsApp** guardada no banco, com um "aluguel" que garante uma única conexão mesmo durante o redeploy.
 
 ## Instalar numa VM (qualquer arquitetura)

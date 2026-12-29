@@ -658,7 +658,7 @@ function Perfil({ client, data, status, setStatus, reload, onClose }: { client: 
                   body: (
                     <>
                       <span style={{ display: "block", margin: "0 0 10px" }}>
-                        O assistente esquece a conversa com {first}: memória curta (Redis), resumo, o que esperava o "sim" e arquivos recentes. Cadastro, gastos, lembretes,
+                        O assistente esquece a conversa com {first}: memória curta (Redis), o que esperava o "sim" e arquivos recentes. Cadastro, gastos, lembretes,
                         documentos e contatos ficam.
                       </span>
                       <label className="row" style={{ gap: 8, fontSize: 14 }}>

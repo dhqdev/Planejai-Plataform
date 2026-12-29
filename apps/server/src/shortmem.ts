@@ -5,7 +5,7 @@ import { config } from "./config.js";
  * Memória curta das conversas no Redis próprio da stack.
  * Cada conversa guarda as últimas mensagens já "interpretadas" (áudio transcrito, foto descrita,
  * documento lido), então o agente não reprocessa nada e o contexto sai barato. Tudo expira sozinho
- * em MESSAGE_RETENTION_HOURS (padrão 24h); o que importa a longo prazo vira resumo e memória no Postgres.
+ * em MESSAGE_RETENTION_HOURS (padrão 24h); o que importa a longo prazo vira memória no Postgres.
  */
 export interface ShortEntry {
   id: number;
@@ -102,11 +102,6 @@ export async function recentShort(conversationId: string, limit: number): Promis
     failedAt = Date.now();
     return null;
   }
-}
-
-/** Todas as entradas guardadas da conversa (para resumir antes de expirar). */
-export async function allShort(conversationId: string): Promise<ShortEntry[] | null> {
-  return recentShort(conversationId, MAX_ENTRIES);
 }
 
 // ---------------- Cache reaproveitável ----------------

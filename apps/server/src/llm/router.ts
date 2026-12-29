@@ -181,15 +181,6 @@ export const ROUTE_DEFAULTS: RouteDefault[] = [
     model: "google/gemini-2.5-flash-image",
   },
   {
-    task: "summary",
-    label: "Resumo de conversa",
-    why: "Compacta conversas longas em memória; saída barata.",
-    model: "xiaomi/mimo-v2.6-flash",
-    fallbacks: ["deepseek/deepseek-v4.1-flash"],
-    temperature: 0.2,
-    maxTokens: 700,
-  },
-  {
     task: "agent:cliente",
     label: "Agentes de cada cliente",
     why: "Especialistas criados pela melhoria diária (ex.: Cinema, Celulares). Mesmo perfil do Pesquisador: DeepSeek Flash, que responde em ~6 s por passo (MiMo ~20 s).",
